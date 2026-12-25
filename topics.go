@@ -3,6 +3,7 @@ package gossip
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"galben.org/node/internal/crypto"
@@ -18,11 +19,20 @@ func ID(m *pb.Message) string {
 	return string(h[:])
 }
 
-type Topics struct{ Tx, Block *pubsub.Topic }
+type Topics struct {
+	Tx, Block *pubsub.Topic
+	consumers *sync.WaitGroup
+}
+
+type subscription interface {
+	Next(context.Context) (*pubsub.Message, error)
+	Cancel()
+}
+
 type Validate func(context.Context, peer.ID, byte, []byte) bool
 
 func Open(ctx context.Context, h host.Host, chain [32]byte, allowed func(peer.ID) bool, validate Validate, report func(byte, error)) (Topics, error) {
-	var topics Topics
+	topics := Topics{consumers: new(sync.WaitGroup)}
 	ps, e := pubsub.NewGossipSub(ctx, h, pubsub.WithMessageSignaturePolicy(pubsub.StrictNoSign), pubsub.WithMessageIdFn(ID), pubsub.WithMaxMessageSize(p2p.MaxGossipPayloadSize+65536), pubsub.WithSeenMessagesTTL(10*time.Minute), pubsub.WithPeerFilter(func(id peer.ID, _ string) bool { return allowed(id) }))
 	if e != nil {
 		return topics, e
@@ -49,23 +59,68 @@ func Open(ctx context.Context, h host.Host, chain [32]byte, allowed func(peer.ID
 		if e != nil {
 			return topics, e
 		}
-		sub, e := (*target).Subscribe()
+		joined := *target
+		sub, e := joined.Subscribe()
 		if e != nil {
 			return topics, e
 		}
-		go func() {
-			defer sub.Cancel()
-			for {
-				if _, e := sub.Next(ctx); e != nil {
-					if ctx.Err() == nil && report != nil {
-						report(k, fmt.Errorf("subscription %s: %w", topic, e))
+		topics.consumers.Go(func() {
+			consume(ctx, sub, func() (subscription, error) {
+				return joined.Subscribe()
+			}, func(err error) {
+				if report != nil {
+					if err != nil {
+						err = fmt.Errorf("subscription %s: %w", topic, err)
 					}
-					return
+					report(k, err)
 				}
-			}
-		}()
+			})
+		})
 	}
 	return topics, nil
+}
+
+func (t Topics) Wait() {
+	if t.consumers != nil {
+		t.consumers.Wait()
+	}
+}
+
+func consume(ctx context.Context, sub subscription, subscribe func() (subscription, error), report func(error)) {
+	var delay time.Duration
+	var err error
+	for {
+		for ctx.Err() == nil {
+			if _, err = sub.Next(ctx); err != nil {
+				break
+			}
+			// A replacement can fail immediately. Confirm recovery on the first delivery.
+			if delay != 0 && ctx.Err() == nil {
+				report(nil)
+				delay = 0
+			}
+		}
+		sub.Cancel()
+		for {
+			if ctx.Err() != nil {
+				return
+			}
+			report(err)
+			delay = min(time.Minute, max(time.Second, 2*delay))
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(delay):
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			sub, err = subscribe()
+			if err == nil {
+				break
+			}
+		}
+	}
 }
 
 // A subscription may be visible before the first mesh heartbeat.
