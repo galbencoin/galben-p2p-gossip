@@ -3,6 +3,7 @@ package gossip
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -32,8 +33,16 @@ type subscription interface {
 type Validate func(context.Context, peer.ID, byte, []byte) bool
 
 func Open(ctx context.Context, h host.Host, chain [32]byte, allowed func(peer.ID) bool, validate Validate, report func(byte, error)) (Topics, error) {
+	return OpenWithLogger(ctx, h, chain, allowed, validate, report, nil)
+}
+
+func OpenWithLogger(ctx context.Context, h host.Host, chain [32]byte, allowed func(peer.ID) bool, validate Validate, report func(byte, error), logger *slog.Logger) (Topics, error) {
 	topics := Topics{consumers: new(sync.WaitGroup)}
-	ps, e := pubsub.NewGossipSub(ctx, h, pubsub.WithMessageSignaturePolicy(pubsub.StrictNoSign), pubsub.WithMessageIdFn(ID), pubsub.WithMaxMessageSize(p2p.MaxGossipPayloadSize+65536), pubsub.WithSeenMessagesTTL(10*time.Minute), pubsub.WithPeerFilter(func(id peer.ID, _ string) bool { return allowed(id) }))
+	options := []pubsub.Option{pubsub.WithMessageSignaturePolicy(pubsub.StrictNoSign), pubsub.WithMessageIdFn(ID), pubsub.WithMaxMessageSize(p2p.MaxGossipPayloadSize + 65536), pubsub.WithSeenMessagesTTL(10 * time.Minute), pubsub.WithPeerFilter(func(id peer.ID, _ string) bool { return allowed(id) })}
+	if logger != nil {
+		options = append(options, pubsub.WithLogger(slog.New(dependencyHandler{logger.With("component", "gossip")})))
+	}
+	ps, e := pubsub.NewGossipSub(ctx, h, options...)
 	if e != nil {
 		return topics, e
 	}
