@@ -9,13 +9,14 @@ This repository is an internal Go module of the Galben node (`galben.org/node/in
 - Chain-specific gossip topics
 - Message identification and validation
 - Message publication and subscription lifecycle
+- Sanitized dependency diagnostics
 
 ## Lifecycle
 
-Pass a live libp2p host, a cancellable context and non-nil `allowed` and
-`validate` callbacks to `Open` or `OpenWithLogger`. The caller owns the host
-and context. Callbacks can run concurrently. Keep them safe for concurrent
-use and honor cancellation during validation.
+Pass a live libp2p host, a cancellable context, the chain ID and non-nil
+`allowed` and `validate` callbacks to `Open` or `OpenWithLogger`. The caller
+owns the host and context. Callbacks can run concurrently. Keep them safe for
+concurrent use and honor cancellation during validation.
 
 Cancel the context before calling `Topics.Wait`, including when opening fails
 after only one topic has started. Wait for the returned consumers even on
@@ -39,12 +40,15 @@ ID is the 48-byte SHA3-384 digest of the topic bytes followed by the raw
 payload. Both topics use `StrictNoSign`. Application signatures remain part
 of the payload.
 
-Both local and remote messages must pass `p2p.CheckSize`. For remote
-messages, the immediate peer must be allowed and the application validator
-must approve forwarding. A false result maps to `ValidationIgnore`.
-Validate local content before calling `Publish`, since local messages bypass
-the application validator. Subscription consumers drain deliveries and
-monitor subscription health. They do not apply messages to the ledger.
+Both local and remote messages must pass `p2p.CheckSize`, which applies the
+size range of each message type (at most 512 KiB, for compact blocks). The
+router allows another 64 KiB for its own fields. Up to 32 transactions and 4
+blocks can be validated at the same time. For remote messages, the immediate
+peer must be allowed and the application validator must approve forwarding.
+A false result maps to `ValidationIgnore`. Validate local content before
+calling `Publish`, since local messages bypass the application validator.
+Subscription consumers drain deliveries and monitor subscription health.
+They do not apply messages to the ledger.
 
 `Publish` requests at least one peer from the router's readiness check.
 It waits up to five seconds for readiness, subject to the caller's earlier
@@ -61,14 +65,16 @@ of relying on a duplicate gossip announcement.
 ## Requirements
 
 - Go 1.27.4 or later, as specified in `go.mod`.
-- The related Galben modules in sibling directories, using the shared Go workspace.
+- The Galben module versions pinned in `go.mod`, from the module cache or a configured proxy. To work on several modules together, add their sibling checkouts to a local Go workspace.
+- The libp2p and `go-libp2p-pubsub` modules pinned in `go.mod`.
 
 ## Testing
 
-Run from this repository directory:
+Run both build profiles from this repository directory:
 
 ```sh
 go test ./...
+go test -tags=testnet ./...
 ```
 
 The router tests run GossipSub over an in-memory libp2p network. They use
