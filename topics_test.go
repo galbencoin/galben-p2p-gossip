@@ -3,6 +3,7 @@ package gossip
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -11,16 +12,33 @@ import (
 	"time"
 
 	"galben.org/node/internal/crypto"
+	"galben.org/node/internal/p2p"
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
 	pb "github.com/libp2p/go-libp2p-pubsub/pb"
 )
 
 func TestMessageID(t *testing.T) {
-	topic := "/galben/example"
-	m := &pb.Message{Topic: &topic, Data: []byte{1, 2}}
-	want := crypto.SHA3Sum384(append([]byte(topic), 1, 2))
-	if ID(m) != string(want[:]) {
-		t.Fatal("topic binding")
+	topic := func(format string, chain byte) string {
+		return fmt.Sprintf(format, fmt.Sprintf("%x", [32]byte{chain}))
+	}
+	tx := topic(p2p.TransactionsTopicFormat, 1)
+	seen := make(map[string]bool)
+	for _, test := range []struct {
+		name, topic string
+		data        []byte
+	}{
+		{"original", tx, []byte{1, 2}},
+		{"chain", topic(p2p.TransactionsTopicFormat, 2), []byte{1, 2}},
+		{"type", topic(p2p.BlocksTopicFormat, 1), []byte{1, 2}},
+		{"payload", tx, []byte{1, 3}},
+	} {
+		m := &pb.Message{Topic: &test.topic, Data: test.data}
+		want := crypto.SHA3Sum384(append([]byte(test.topic), test.data...))
+		id := ID(m)
+		if len(id) != 48 || id != string(want[:]) || ID(m) != id || seen[id] {
+			t.Fatalf("%s: unexpected message ID %x", test.name, id)
+		}
+		seen[id] = true
 	}
 }
 
