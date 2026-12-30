@@ -1,3 +1,5 @@
+// Topics, authorization and publication with real hosts.
+
 package gossip
 
 import (

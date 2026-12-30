@@ -1,3 +1,5 @@
+// Package gossip announces transactions and compact blocks over GossipSub.
+// The decision to forward a message belongs to the caller.
 package gossip
 
 import (
@@ -15,6 +17,8 @@ import (
 	"github.com/libp2p/go-libp2p/core/peer"
 )
 
+// ID identifies a message by its topic and content, so that identical copies
+// from different peers are treated as one.
 func ID(m *pb.Message) string {
 	h := crypto.SHA3Sum384(append([]byte(m.GetTopic()), m.Data...))
 	return string(h[:])
@@ -24,24 +28,36 @@ func ID(m *pb.Message) string {
 // before validation. It drops the excess, so allow for short bursts.
 const routerQueueSize = 256
 
+// Topics holds the topics used to publish. Wait blocks until the consumers of
+// their subscriptions finish.
 type Topics struct {
 	Tx, Block *pubsub.Topic
 	consumers *sync.WaitGroup
 }
 
+// subscription is the part of a pubsub subscription that consume needs. Tests
+// replace it.
 type subscription interface {
 	Next(context.Context) (*pubsub.Message, error)
 	Cancel()
 }
 
+// Validate is the port through which the service evaluates a remote message.
+// It receives the peer that delivered it, the message type and the payload.
+// It returns true to forward the message.
 type Validate func(context.Context, peer.ID, byte, []byte) bool
 
+// Open joins both topics without a logger.
 func Open(ctx context.Context, h host.Host, chain [32]byte, allowed func(peer.ID) bool, validate Validate, report func(byte, error)) (Topics, error) {
 	return OpenWithLogger(ctx, h, chain, allowed, validate, report, nil)
 }
 
+// OpenWithLogger joins the transaction and block topics of a chain and starts
+// one consumer for each of them.
 func OpenWithLogger(ctx context.Context, h host.Host, chain [32]byte, allowed func(peer.ID) bool, validate Validate, report func(byte, error), logger *slog.Logger) (Topics, error) {
 	topics := Topics{consumers: new(sync.WaitGroup)}
+	// Messages carry no router signature or author. Their content is signed
+	// instead.
 	options := []pubsub.Option{pubsub.WithMessageSignaturePolicy(pubsub.StrictNoSign), pubsub.WithMessageIdFn(ID), pubsub.WithMaxMessageSize(p2p.MaxGossipPayloadSize + 65536), pubsub.WithPeerOutboundQueueSize(routerQueueSize), pubsub.WithValidateQueueSize(routerQueueSize), pubsub.WithSeenMessagesTTL(10 * time.Minute), pubsub.WithPeerFilter(func(id peer.ID, _ string) bool { return allowed(id) })}
 	if logger != nil {
 		options = append(options, pubsub.WithLogger(slog.New(dependencyHandler{logger.With("component", "gossip")})))
@@ -62,6 +78,7 @@ func OpenWithLogger(ctx context.Context, h host.Host, chain [32]byte, allowed fu
 			if p2p.CheckSize(k, uint32(len(m.Data))) != nil {
 				return pubsub.ValidationIgnore
 			}
+			// Local messages were validated before publishing.
 			if id == h.ID() {
 				return pubsub.ValidationAccept
 			}
@@ -107,12 +124,15 @@ func OpenWithLogger(ctx context.Context, h host.Host, chain [32]byte, allowed fu
 	return topics, nil
 }
 
+// Wait blocks until the consumers finish. Cancel the context first.
 func (t Topics) Wait() {
 	if t.consumers != nil {
 		t.consumers.Wait()
 	}
 }
 
+// consume keeps a subscription active. After an error it subscribes again
+// with a delay that doubles from one second to one minute.
 func consume(ctx context.Context, sub subscription, subscribe func() (subscription, error), report func(error)) {
 	var delay time.Duration
 	var err error

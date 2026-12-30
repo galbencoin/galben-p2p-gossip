@@ -1,3 +1,5 @@
+// Message identifiers and recovery of subscriptions.
+
 package gossip
 
 import (

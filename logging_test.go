@@ -1,3 +1,5 @@
+// Messages of the dependency must not reach the log.
+
 package gossip
 
 import (

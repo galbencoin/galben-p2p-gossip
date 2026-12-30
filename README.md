@@ -72,11 +72,80 @@ previously ignored, undelivered message can still succeed. Use service
 synchronization for recovery instead of relying on a duplicate gossip
 announcement.
 
+## Flow
+
+```text
+remote message
+  -> router validation queue
+  -> CheckSize and allowed(peer)
+  -> admission queue            waits for one of the 32 validators of the topic
+  -> validate(peer, type, data) decision of the service
+  -> forward to the mesh, or ignore
+
+local message -> Publish -> wait for one peer -> mesh
+```
+
+## Ports and adapters
+
+| Port | Direction | Adapter |
+| --- | --- | --- |
+| `Validate` | Outbound callback | `galben-p2p-service`, which admits transactions and submits blocks |
+| `allowed func(peer.ID) bool` | Outbound callback | `galben-p2p-service`, true after the status exchange |
+| `report func(byte, error)` | Outbound callback | `galben-p2p-service`, for `MaintenanceError` |
+| `subscription` | Internal | `*pubsub.Subscription`. Tests use a simulated one. |
+| `slog.Handler` | Implemented | `dependencyHandler` hides the text of the messages from the dependency |
+| libp2p host and GossipSub | Outbound | Created by `galben-p2p-transport` and used here |
+
+The module does not open a port of its own. Messages use the connections of the host.
+
+## Example
+
+```go
+package gossip_test
+
+import (
+	"context"
+
+	"galben.org/node/internal/p2p"
+	"galben.org/node/internal/p2p/gossip"
+	"github.com/libp2p/go-libp2p/core/host"
+	"github.com/libp2p/go-libp2p/core/peer"
+)
+
+// announce joins the topics of a chain and publishes one validated transaction.
+func announce(h host.Host, chain [32]byte, tx []byte) error {
+	ctx, cancel := context.WithCancel(context.Background())
+	topics, err := gossip.Open(ctx, h, chain,
+		func(peer.ID) bool { return true },
+		func(_ context.Context, _ peer.ID, kind byte, _ []byte) bool {
+			return kind == p2p.MessageTx // Forward transactions only.
+		}, nil)
+	defer topics.Wait()
+	defer cancel()
+	if err != nil {
+		return err
+	}
+	return gossip.Publish(ctx, topics.Tx, tx)
+}
+```
+
+A real validator checks the content before returning true.
+
 ## Requirements
 
 - Go 1.27.4 or later, as specified in `go.mod`.
 - The Galben module versions pinned in `go.mod`, from the module cache or a configured proxy. To work on several modules together, add their sibling checkouts to a local Go workspace.
 - The libp2p and `go-libp2p-pubsub` modules pinned in `go.mod`.
+
+## Build
+
+This is a library, so `go build` only checks that it compiles. Build it once
+for each profile:
+
+```sh
+go build ./...
+go build -tags=testnet ./...
+```
 
 ## Testing
 

@@ -9,6 +9,7 @@ import (
 // Keep severity but never forward arbitrary dependency messages or attributes.
 type dependencyHandler struct{ logger *slog.Logger }
 
+// These methods implement slog.Handler.
 func (h dependencyHandler) Enabled(ctx context.Context, level slog.Level) bool {
 	return h.logger.Enabled(ctx, level)
 }

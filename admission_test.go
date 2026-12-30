@@ -1,3 +1,5 @@
+// Queue of remote messages: order, limits and cancellation.
+
 package gossip
 
 import (

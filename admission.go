@@ -16,8 +16,10 @@ const (
 	peerShare          = 4
 )
 
+// load counts the messages of one peer.
 type load struct{ running, messages, bytes int }
 
+// turn is a message waiting for a validator. Closing ready grants the turn.
 type turn struct {
 	id    peer.ID
 	ready chan struct{}
@@ -34,6 +36,7 @@ type admission struct {
 	waiting          []*turn
 }
 
+// newAdmission creates an empty queue with total and per-peer limits.
 func newAdmission(workers, perPeer int) *admission {
 	return &admission{workers: workers, perPeer: perPeer, peers: make(map[peer.ID]*load)}
 }
@@ -87,6 +90,7 @@ func (a *admission) leave(t *turn, size int) {
 	a.dispatch()
 }
 
+// dispatch grants turns in arrival order while there are free validators.
 // The caller holds mu.
 func (a *admission) dispatch() {
 	for i := 0; i < len(a.waiting) && a.running < a.workers; {
