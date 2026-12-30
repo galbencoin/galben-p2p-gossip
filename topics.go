@@ -20,6 +20,10 @@ func ID(m *pb.Message) string {
 	return string(h[:])
 }
 
+// Messages queued by the router per peer before sending and for all peers
+// before validation. It drops the excess, so allow for short bursts.
+const routerQueueSize = 256
+
 type Topics struct {
 	Tx, Block *pubsub.Topic
 	consumers *sync.WaitGroup
@@ -38,7 +42,7 @@ func Open(ctx context.Context, h host.Host, chain [32]byte, allowed func(peer.ID
 
 func OpenWithLogger(ctx context.Context, h host.Host, chain [32]byte, allowed func(peer.ID) bool, validate Validate, report func(byte, error), logger *slog.Logger) (Topics, error) {
 	topics := Topics{consumers: new(sync.WaitGroup)}
-	options := []pubsub.Option{pubsub.WithMessageSignaturePolicy(pubsub.StrictNoSign), pubsub.WithMessageIdFn(ID), pubsub.WithMaxMessageSize(p2p.MaxGossipPayloadSize + 65536), pubsub.WithSeenMessagesTTL(10 * time.Minute), pubsub.WithPeerFilter(func(id peer.ID, _ string) bool { return allowed(id) })}
+	options := []pubsub.Option{pubsub.WithMessageSignaturePolicy(pubsub.StrictNoSign), pubsub.WithMessageIdFn(ID), pubsub.WithMaxMessageSize(p2p.MaxGossipPayloadSize + 65536), pubsub.WithPeerOutboundQueueSize(routerQueueSize), pubsub.WithValidateQueueSize(routerQueueSize), pubsub.WithSeenMessagesTTL(10 * time.Minute), pubsub.WithPeerFilter(func(id peer.ID, _ string) bool { return allowed(id) })}
 	if logger != nil {
 		options = append(options, pubsub.WithLogger(slog.New(dependencyHandler{logger.With("component", "gossip")})))
 	}
@@ -47,21 +51,35 @@ func OpenWithLogger(ctx context.Context, h host.Host, chain [32]byte, allowed fu
 		return topics, e
 	}
 	for _, k := range []byte{p2p.MessageTx, p2p.MessageCompactBlock} {
-		name, target, workers := p2p.TransactionsTopicFormat, &topics.Tx, 32
+		name, target, pending := p2p.TransactionsTopicFormat, &topics.Tx, newAdmission(32, 32)
 		if k == p2p.MessageCompactBlock {
-			name, target, workers = p2p.BlocksTopicFormat, &topics.Block, 4
+			// Validation can wait for the sender to supply missing data. A silent
+			// peer must leave reconstruction slots of the service to the others.
+			name, target, pending = p2p.BlocksTopicFormat, &topics.Block, newAdmission(32, 2)
 		}
 		topic := fmt.Sprintf(name, fmt.Sprintf("%x", chain))
 		validator := func(c context.Context, id peer.ID, m *pubsub.Message) pubsub.ValidationResult {
 			if p2p.CheckSize(k, uint32(len(m.Data))) != nil {
 				return pubsub.ValidationIgnore
 			}
-			if id == h.ID() || allowed(id) && validate(c, id, k, m.Data) {
+			if id == h.ID() {
+				return pubsub.ValidationAccept
+			}
+			if !allowed(id) {
+				return pubsub.ValidationIgnore
+			}
+			leave := pending.enter(c, id, len(m.Data))
+			if leave == nil {
+				return pubsub.ValidationIgnore
+			}
+			defer leave()
+			// The peer may have been rejected while the message was waiting.
+			if allowed(id) && validate(c, id, k, m.Data) {
 				return pubsub.ValidationAccept
 			}
 			return pubsub.ValidationIgnore
 		}
-		if e = ps.RegisterTopicValidator(topic, validator, pubsub.WithValidatorConcurrency(workers), pubsub.WithValidatorTimeout(12*time.Minute)); e != nil {
+		if e = ps.RegisterTopicValidator(topic, validator, pubsub.WithValidatorConcurrency(maxPendingMessages), pubsub.WithValidatorTimeout(12*time.Minute)); e != nil {
 			return topics, e
 		}
 		*target, e = ps.Join(topic)

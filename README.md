@@ -42,11 +42,11 @@ of the payload.
 
 Both local and remote messages must pass `p2p.CheckSize`, which applies the
 size range of each message type (at most 512 KiB, for compact blocks). The
-router allows another 64 KiB for its own fields. Up to 32 transactions and 4
-blocks can be validated at the same time. For remote messages, the immediate
-peer must be allowed and the application validator must approve forwarding.
-A false result maps to `ValidationIgnore`. Validate local content before
-calling `Publish`, since local messages bypass the application validator.
+router allows another 64 KiB for its own fields. For remote messages, the
+immediate peer must be allowed and the application validator must approve
+forwarding. A false result maps to `ValidationIgnore`. Validate local content
+before calling `Publish`, since local messages bypass the application
+validator.
 Subscription consumers drain deliveries and monitor subscription health.
 They do not apply messages to the ledger.
 
@@ -55,12 +55,22 @@ It waits up to five seconds for readiness, subject to the caller's earlier
 deadline or cancellation. A successful return does not confirm delivery
 or acceptance by another node.
 
+Each topic validates up to 32 remote messages at the same time. A single peer
+can use all the transaction validators but only two block validators, because
+validating a block can wait for that peer to supply missing data. Other
+messages wait in arrival order for up to 12 minutes, including validation.
+Each topic holds at most 1,024 messages and 32 MiB of payload, and each peer
+up to a quarter of both. The router also queues up to 256 messages per peer
+before sending and 256 in total before validation. Messages above these limits
+are dropped.
+
 The seen-message cache has a ten-minute TTL. GossipSub marks remote
 messages as seen before calling the application validator. After a temporary
-failure, an identical remote copy can be suppressed even when sent by
-another peer. A local publication of a previously ignored, undelivered
-message can still succeed. Use service synchronization for recovery instead
-of relying on a duplicate gossip announcement.
+failure or a drop at the topic limits, an identical remote copy can be
+suppressed even when sent by another peer. A local publication of a
+previously ignored, undelivered message can still succeed. Use service
+synchronization for recovery instead of relying on a duplicate gossip
+announcement.
 
 ## Requirements
 

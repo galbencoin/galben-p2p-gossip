@@ -141,6 +141,11 @@ func TestSubscriptionRecovery(t *testing.T) {
 		if replacement.delivered.Load() != 1 || len(reports) != 3 || reports[2] != nil {
 			t.Fatal("expected one delivery and one recovery report")
 		}
+		replacement.events <- nil
+		synctest.Wait()
+		if _, reports = recovery.snapshot(); replacement.delivered.Load() != 2 || len(reports) != 3 {
+			t.Fatal("recovery reported again")
+		}
 		cancel()
 		topics.Wait()
 		attempts, reports = recovery.snapshot()
