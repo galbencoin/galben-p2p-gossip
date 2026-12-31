@@ -14,7 +14,7 @@ This repository is an internal Go module of the Galben node (`galben.org/node/in
 ## Lifecycle
 
 Pass a live libp2p host, a cancellable context, the chain ID and non-nil
-`allowed` and `validate` callbacks to `Open` or `OpenWithLogger`. The caller
+`allowed` and `validate` callbacks to `OpenWithLogger`. The caller
 owns the host and context. Callbacks can run concurrently. Keep them safe for
 concurrent use and honor cancellation during validation.
 
@@ -115,11 +115,11 @@ import (
 // announce joins the topics of a chain and publishes one validated transaction.
 func announce(h host.Host, chain [32]byte, tx []byte) error {
 	ctx, cancel := context.WithCancel(context.Background())
-	topics, err := gossip.Open(ctx, h, chain,
+	topics, err := gossip.OpenWithLogger(ctx, h, chain,
 		func(peer.ID) bool { return true },
 		func(_ context.Context, _ peer.ID, kind byte, _ []byte) bool {
 			return kind == p2p.MessageTx // Forward transactions only.
-		}, nil)
+		}, nil, nil)
 	defer topics.Wait()
 	defer cancel()
 	if err != nil {

@@ -47,11 +47,6 @@ type subscription interface {
 // It returns true to forward the message.
 type Validate func(context.Context, peer.ID, byte, []byte) bool
 
-// Open joins both topics without a logger.
-func Open(ctx context.Context, h host.Host, chain [32]byte, allowed func(peer.ID) bool, validate Validate, report func(byte, error)) (Topics, error) {
-	return OpenWithLogger(ctx, h, chain, allowed, validate, report, nil)
-}
-
 // OpenWithLogger joins the transaction and block topics of a chain and starts
 // one consumer for each of them.
 func OpenWithLogger(ctx context.Context, h host.Host, chain [32]byte, allowed func(peer.ID) bool, validate Validate, report func(byte, error), logger *slog.Logger) (Topics, error) {

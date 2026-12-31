@@ -45,11 +45,7 @@ func openRouter(t *testing.T, net mocknet.Mocknet, chain byte, validate Validate
 	var reports atomic.Int32
 	allowed := func(peer.ID) bool { return !r.blocked.Load() }
 	report := func(byte, error) { reports.Add(1) }
-	if logger == nil {
-		r.Topics, err = Open(ctx, h, [32]byte{chain}, allowed, validate, report)
-	} else {
-		r.Topics, err = OpenWithLogger(ctx, h, [32]byte{chain}, allowed, validate, report, logger)
-	}
+	r.Topics, err = OpenWithLogger(ctx, h, [32]byte{chain}, allowed, validate, report, logger)
 	t.Cleanup(func() {
 		cancel()
 		done := make(chan struct{})
