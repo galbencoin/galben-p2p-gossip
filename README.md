@@ -29,7 +29,8 @@ one second to one minute. A nil error signals the first delivery after
 recovery. Resubscribing alone does not clear the error.
 
 With a non-nil logger, `OpenWithLogger` preserves the severity of enabled
-dependency events and emits a fixed diagnostic with `component=gossip`.
+dependency events and emits a fixed diagnostic with the prefix
+`[p2p-gossip]` and `component=gossip`.
 It discards dependency messages, groups and attributes. A nil logger leaves
 the dependency's default logging in place.
 

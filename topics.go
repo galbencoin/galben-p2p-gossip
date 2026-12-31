@@ -54,8 +54,10 @@ func OpenWithLogger(ctx context.Context, h host.Host, chain [32]byte, allowed fu
 	// Messages carry no router signature or author. Their content is signed
 	// instead.
 	options := []pubsub.Option{pubsub.WithMessageSignaturePolicy(pubsub.StrictNoSign), pubsub.WithMessageIdFn(ID), pubsub.WithMaxMessageSize(p2p.MaxGossipPayloadSize + 65536), pubsub.WithPeerOutboundQueueSize(routerQueueSize), pubsub.WithValidateQueueSize(routerQueueSize), pubsub.WithSeenMessagesTTL(10 * time.Minute), pubsub.WithPeerFilter(func(id peer.ID, _ string) bool { return allowed(id) })}
+	log := discard
 	if logger != nil {
-		options = append(options, pubsub.WithLogger(slog.New(dependencyHandler{logger.With("component", "gossip")})))
+		log = logger.With("component", "gossip")
+		options = append(options, pubsub.WithLogger(slog.New(dependencyHandler{log})))
 	}
 	ps, e := pubsub.NewGossipSub(ctx, h, options...)
 	if e != nil {
@@ -69,20 +71,25 @@ func OpenWithLogger(ctx context.Context, h host.Host, chain [32]byte, allowed fu
 			name, target, pending = p2p.BlocksTopicFormat, &topics.Block, newAdmission(32, 2)
 		}
 		topic := fmt.Sprintf(name, fmt.Sprintf("%x", chain))
+		// drop records a message that does not reach the service.
+		drop := func(id peer.ID, size int, reason string) pubsub.ValidationResult {
+			log.Debug("[p2p-gossip] Message dropped", "topic", topicName(k), "peer_id", id.String(), "bytes", size, "reason", reason)
+			return pubsub.ValidationIgnore
+		}
 		validator := func(c context.Context, id peer.ID, m *pubsub.Message) pubsub.ValidationResult {
 			if p2p.CheckSize(k, uint32(len(m.Data))) != nil {
-				return pubsub.ValidationIgnore
+				return drop(id, len(m.Data), "invalid_size")
 			}
 			// Local messages were validated before publishing.
 			if id == h.ID() {
 				return pubsub.ValidationAccept
 			}
 			if !allowed(id) {
-				return pubsub.ValidationIgnore
+				return drop(id, len(m.Data), "peer_not_accepted")
 			}
 			leave := pending.enter(c, id, len(m.Data))
 			if leave == nil {
-				return pubsub.ValidationIgnore
+				return drop(id, len(m.Data), "queue_limit")
 			}
 			defer leave()
 			// The peer may have been rejected while the message was waiting.
@@ -103,10 +110,19 @@ func OpenWithLogger(ctx context.Context, h host.Host, chain [32]byte, allowed fu
 		if e != nil {
 			return topics, e
 		}
+		log.Debug("[p2p-gossip] Topic joined", "topic", topicName(k))
+		failed := false
 		topics.consumers.Go(func() {
 			consume(ctx, sub, func() (subscription, error) {
 				return joined.Subscribe()
 			}, func(err error) {
+				// The error can contain arbitrary text of the dependency.
+				if err != nil && !failed {
+					log.Warn("[p2p-gossip] Subscription failed; retry scheduled", "topic", topicName(k))
+				} else if err == nil && failed {
+					log.Info("[p2p-gossip] Subscription recovered", "topic", topicName(k))
+				}
+				failed = err != nil
 				if report != nil {
 					if err != nil {
 						err = fmt.Errorf("subscription %s: %w", topic, err)

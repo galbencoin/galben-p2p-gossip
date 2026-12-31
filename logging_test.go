@@ -22,7 +22,7 @@ func TestDependencyLogging(t *testing.T) {
 		if err := decoder.Decode(&record); err != nil {
 			t.Fatal(err)
 		}
-		if len(record) != 3 || record["time"] == nil || record["level"] != level || record["msg"] != "Gossip dependency diagnostic" {
+		if len(record) != 3 || record["time"] == nil || record["level"] != level || record["msg"] != "[p2p-gossip] Gossip dependency diagnostic" {
 			t.Fatalf("unexpected diagnostic: %v", record)
 		}
 	}

@@ -198,7 +198,7 @@ func TestRouterTopics(t *testing.T) {
 	select {
 	case data := <-logs:
 		var record map[string]any
-		if json.Unmarshal(data, &record) != nil || record["component"] != "gossip" || record["msg"] != "Gossip dependency diagnostic" {
+		if json.Unmarshal(data, &record) != nil || record["component"] != "gossip" || record["msg"] != "[p2p-gossip] Gossip dependency diagnostic" {
 			t.Fatalf("unexpected router diagnostic: %s", data)
 		}
 	case <-ctx.Done():
