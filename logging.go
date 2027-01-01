@@ -11,12 +11,20 @@ import (
 // Keep severity but never forward arbitrary dependency messages or attributes.
 type dependencyHandler struct{ logger *slog.Logger }
 
+// deliveryTagMessage is a warning that pubsub repeats for every message when
+// the connection manager has no tags, as in this node. It is not a problem.
+const deliveryTagMessage = "error bumping delivery tag"
+
 // These methods implement slog.Handler.
 func (h dependencyHandler) Enabled(ctx context.Context, level slog.Level) bool {
 	return h.logger.Enabled(ctx, level)
 }
 func (h dependencyHandler) Handle(ctx context.Context, r slog.Record) error {
-	h.logger.Log(ctx, r.Level, "[p2p-gossip] Gossip dependency diagnostic")
+	level := r.Level
+	if r.Message == deliveryTagMessage {
+		level = slog.LevelDebug
+	}
+	h.logger.Log(ctx, level, "[p2p-gossip] Gossip dependency diagnostic")
 	return nil
 }
 func (h dependencyHandler) WithAttrs([]slog.Attr) slog.Handler { return h }

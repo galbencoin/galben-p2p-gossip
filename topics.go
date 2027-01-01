@@ -4,6 +4,7 @@ package gossip
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -181,9 +182,17 @@ func consume(ctx context.Context, sub subscription, subscribe func() (subscripti
 	}
 }
 
+// ErrNoPeers means that no peer exchanged messages of the topic with this node
+// before the publishing deadline.
+var ErrNoPeers = errors.New("no gossip peers for the topic")
+
 // A subscription may be visible before the first mesh heartbeat.
 func Publish(ctx context.Context, t *pubsub.Topic, raw []byte) error {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	limited, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	return t.Publish(ctx, raw, pubsub.WithReadiness(pubsub.MinTopicSize(1)))
+	err := t.Publish(limited, raw, pubsub.WithReadiness(pubsub.MinTopicSize(1)))
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		return errors.Join(ErrNoPeers, err)
+	}
+	return err
 }

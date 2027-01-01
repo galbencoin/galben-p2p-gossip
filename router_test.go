@@ -216,6 +216,10 @@ func TestPublishReadiness(t *testing.T) {
 	if err := Publish(canceled, a.Tx, raw); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled publish: %v", err)
 	}
+	// Only the deadline of Publish itself means that there are no peers.
+	if err := Publish(ctx, a.Tx, raw); !errors.Is(err, ErrNoPeers) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("publish without peers: %v", err)
+	}
 	b := openRouter(t, net, 2, accept, nil)
 	connectRouters(t, ctx, net, a, b)
 	if a.Tx.String() == b.Tx.String() || a.Block.String() == b.Block.String() {
@@ -223,7 +227,7 @@ func TestPublishReadiness(t *testing.T) {
 	}
 	short, stop := context.WithTimeout(ctx, 250*time.Millisecond)
 	defer stop()
-	if err := Publish(short, a.Tx, raw); !errors.Is(err, context.DeadlineExceeded) || short.Err() == nil {
+	if err := Publish(short, a.Tx, raw); !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrNoPeers) || short.Err() == nil {
 		t.Fatalf("different chain: %v", err)
 	}
 	c := openRouter(t, net, 1, accept, nil)

@@ -31,8 +31,9 @@ recovery. Resubscribing alone does not clear the error.
 With a non-nil logger, `OpenWithLogger` preserves the severity of enabled
 dependency events and emits a fixed diagnostic with the prefix
 `[p2p-gossip]` and `component=gossip`.
-It discards dependency messages, groups and attributes. A nil logger leaves
-the dependency's default logging in place.
+It discards dependency messages, groups and attributes. The warning about
+delivery tags, which pubsub repeats for every message, is lowered to debug.
+A nil logger leaves the dependency's default logging in place.
 
 ## Validation and delivery
 

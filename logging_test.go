@@ -30,3 +30,18 @@ func TestDependencyLogging(t *testing.T) {
 		t.Fatalf("unexpected trailing log data: %v", err)
 	}
 }
+
+// The warning that pubsub repeats for every message must not hide the others.
+func TestDeliveryTagLogging(t *testing.T) {
+	for _, tc := range []struct {
+		level slog.Level
+		lines int
+	}{{slog.LevelWarn, 0}, {slog.LevelDebug, 1}} {
+		var logs bytes.Buffer
+		logger := slog.New(dependencyHandler{slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: tc.level}))})
+		logger.Warn(deliveryTagMessage, "err", "secret")
+		if bytes.Count(logs.Bytes(), []byte("\n")) != tc.lines || tc.lines != 0 && !bytes.Contains(logs.Bytes(), []byte(`"level":"DEBUG"`)) || bytes.Contains(logs.Bytes(), []byte("secret")) {
+			t.Fatal(tc.level, logs.String())
+		}
+	}
+}
